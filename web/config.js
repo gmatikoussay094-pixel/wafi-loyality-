@@ -1,0 +1,1 @@
+window.WAFI_CONFIG={url:"https://zcboislgiahvgohgvkvm.supabase.co",key:"sb_publishable_7mrzXek9ZxQNEV4TLRx01g_8CTz-FDh"};
