@@ -1,206 +1,44 @@
-(function () {
-  'use strict';
-  // Publishable key: safe in the browser, data is protected by RLS.
-  var URL_ = 'https://xbpbmwbhohispfcwwdcp.supabase.co';
-  var KEY = 'sb_publishable_9rSpaZwk2EM_gM9V4m6UdQ_dgkP_NlV';
-  var page = document.body.dataset.page;
-  var app = document.getElementById('app');
-  var msg = document.getElementById('msg');
-  if (!window.supabase) { app.textContent = 'تعذّر التحميل. تحقّق من الإنترنت ثم أعد فتح الصفحة.'; return; }
-  var db = window.supabase.createClient(URL_, KEY);
-  var here = location.origin + location.pathname;
-  var userId = null, recovering = false, stopScan = function () {};
-
-  var ERRORS = {
-    'Invalid login credentials': 'البريد أو كلمة السر غير صحيحة.',
-    'Email not confirmed': 'أكّد بريدك الإلكتروني أولاً (راجع صندوق الرسائل).',
-    card_not_found: 'البطاقة غير موجودة أو لا تخص محلك.',
-    card_full: 'البطاقة كاملة، سلّم المكافأة أولاً.',
-    too_soon: 'أضيف ختم منذ لحظات. انتظر 30 ثانية.',
-    not_enough_stamps: 'الأختام غير كافية للمكافأة.',
-    shop_not_available: 'هذا المحل غير متاح.'
-  };
-  function say(t) { msg.textContent = t || ''; }
-  function fail(e) { say(ERRORS[e.message] || 'حدث خطأ: ' + e.message); }
-  async function ok(query) { var r = await query; if (r.error) throw r.error; return r.data; }
-
-  function el(tag, props) {
-    var n = Object.assign(document.createElement(tag), props || {});
-    for (var i = 2; i < arguments.length; i++) if (arguments[i]) n.append(arguments[i]);
-    return n;
-  }
-  function box(title) {
-    var n = el('section', { className: 'card' }, el('h2', { textContent: title }));
-    for (var i = 1; i < arguments.length; i++) if (arguments[i]) n.append(arguments[i]);
-    return n;
-  }
-  function input(type, placeholder) { return el('input', { type: type, placeholder: placeholder }); }
-  function btn(text, action, className) {
-    var b = el('button', { type: 'button', textContent: text, className: className || '' });
-    b.onclick = async function () {
-      b.disabled = true; say('');
-      try { await action(); } catch (e) { fail(e); }
-      b.disabled = false;
-    };
-    return b;
-  }
-
-  function loginView() {
-    var name = input('text', 'الاسم (للحساب الجديد)');
-    var email = input('email', 'البريد الإلكتروني');
-    var pass = input('password', 'كلمة السر (8 أحرف على الأقل)');
-    var login = btn('دخول', async function () {
-      await ok(db.auth.signInWithPassword({ email: email.value.trim(), password: pass.value }));
-    });
-    var signup = btn('إنشاء حساب', async function () {
-      if (pass.value.length < 8) return say('كلمة السر قصيرة.');
-      var data = await ok(db.auth.signUp({ email: email.value.trim(), password: pass.value,
-        options: { emailRedirectTo: here, data: { full_name: name.value.trim() } } }));
-      if (!data.session) say('إن كان البريد جديداً فستصلك رسالة تأكيد. افتحها ثم ادخل.');
-    }, 'alt');
-    var forgot = btn('نسيت كلمة السر', async function () {
-      if (!email.value) return say('اكتب بريدك أولاً.');
-      await ok(db.auth.resetPasswordForEmail(email.value.trim(), { redirectTo: here }));
-      say('راجع بريدك لتغيير كلمة السر.');
-    }, 'alt');
-    var section = box('تسجيل الدخول', email, pass, login, name, signup, forgot);
-    app.replaceChildren(section);
-    // Google refuses sign-in inside Android WebView.
-    if (/; wv\)/.test(navigator.userAgent)) {
-      section.append(el('p', { textContent: 'للدخول بحساب Google افتح الموقع في Chrome.' }));
-      return;
-    }
-    window.WafiGoogleAuth.init(db, { after: login, redirectTo: here });
-    fetch(URL_ + '/auth/v1/settings', { headers: { apikey: KEY } })
-      .then(function (r) { return r.json(); })
-      .then(function (s) {
-        var g = document.getElementById('wafi-google-btn');
-        if (g && s.external && !s.external.google) {
-          g.disabled = true; g.textContent = 'Google: غير مفعّل بعد';
-        }
-      }).catch(function () {});
-  }
-
-  function recoveryView() {
-    var pass = input('password', 'كلمة السر الجديدة (8 أحرف على الأقل)');
-    app.replaceChildren(box('كلمة سر جديدة', pass, btn('حفظ', async function () {
-      if (pass.value.length < 8) return say('كلمة السر قصيرة.');
-      await ok(db.auth.updateUser({ password: pass.value }));
-      recovering = false; await render(); say('تم تغيير كلمة السر.');
-    })));
-  }
-
-  async function wallet() {
-    var cards = await ok(db.from('cards').select('*, shops(name,reward,stamps_required)')
-      .eq('customer_id', userId).order('created_at'));
-    var shops = await ok(db.from('shops').select('id,name,reward').eq('approved', true).order('name'));
-    var out = [];
-    cards.forEach(function (c) {
-      var s = c.shops || { name: 'محل', reward: '', stamps_required: c.stamps };
-      var qr = el('div', { className: 'qr' });
-      var full = Math.min(c.stamps, s.stamps_required);
-      out.push(box(s.name,
-        el('div', { className: 'stamps', textContent: '●'.repeat(full) + '○'.repeat(s.stamps_required - full) }),
-        el('p', { textContent: 'المكافأة: ' + s.reward + ' (استلمت ' + c.rewards + ')' }),
-        qr, el('code', { textContent: c.code })));
-      new window.QRCode(qr, { text: c.code, width: 180, height: 180 });
-    });
-    if (!cards.length) out.push(box('بطاقاتي', el('p', { textContent: 'لا توجد بطاقات بعد.' })));
-    var joined = cards.map(function (c) { return c.shop_id; });
-    shops.filter(function (s) { return joined.indexOf(s.id) < 0; }).forEach(function (s) {
-      out.push(box(s.name, el('p', { textContent: s.reward }), btn('أضف بطاقة', async function () {
-        await ok(db.rpc('join_shop', { p_shop: s.id })); await render();
-      })));
-    });
-    out.push(btn('تحديث', render, 'alt'));
-    return out;
-  }
-
-  async function scan(video, onCode) {
-    stopScan();
-    var stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
-    var canvas = document.createElement('canvas'), ctx = canvas.getContext('2d'), live = true;
-    stopScan = function () { live = false; stream.getTracks().forEach(function (t) { t.stop(); }); video.hidden = true; };
-    video.hidden = false; video.srcObject = stream; await video.play();
-    (function tick() {
-      if (!live) return;
-      if (video.videoWidth) {
-        canvas.width = video.videoWidth; canvas.height = video.videoHeight;
-        ctx.drawImage(video, 0, 0);
-        var hit = window.jsQR(ctx.getImageData(0, 0, canvas.width, canvas.height).data, canvas.width, canvas.height);
-        if (hit) { stopScan(); onCode(hit.data); return; }
-      }
-      setTimeout(tick, 200);
-    })();
-  }
-
-  async function merchant() {
-    var shops = await ok(db.from('shops').select('*').eq('owner_id', userId).order('created_at'));
-    var out = [];
-    if (!shops.length) {
-      var n = input('text', 'اسم المحل'), r = input('text', 'المكافأة (مثلاً: قهوة مجانية)');
-      var k = input('number', 'عدد الأختام (2 إلى 30)'); k.value = 10;
-      return [box('سجّل محلك', n, r, k, btn('تسجيل', async function () {
-        await ok(db.from('shops').insert({ name: n.value.trim(), reward: r.value.trim(), stamps_required: Number(k.value) }));
-        await render();
-      }))];
-    }
-    shops.forEach(function (s) {
-      out.push(box(s.name, el('p', { textContent: s.approved ? 'المحل مفعّل ✅' : 'في انتظار موافقة المسؤول.' })));
-    });
-    var code = input('text', 'رمز البطاقة');
-    var video = el('video', { hidden: true, muted: true, playsInline: true });
-    async function act(kind) {
-      var res = await ok(db.rpc('card_action', { p_code: code.value, p_kind: kind }));
-      say((res.customer || 'الحريف') + ': ' + res.stamps + ' / ' + res.required);
-    }
-    out.push(box('ختم بطاقة حريف', code,
-      btn('مسح QR بالكاميرا', function () { return scan(video, function (v) { code.value = v; }); }, 'alt'),
-      video,
-      btn('إضافة ختم', function () { return act('stamp'); }),
-      btn('تسليم المكافأة', function () { return act('redeem'); }, 'alt')));
-    return out;
-  }
-
-  async function control() {
-    if (!(await ok(db.rpc('is_admin')))) return [box('غير مصرّح', el('p', { textContent: 'هذا الحساب ليس حساب مسؤول.' }))];
-    var shops = await ok(db.from('shops').select('*').order('created_at', { ascending: false }));
-    async function count(table) {
-      var r = await db.from(table).select('*', { count: 'exact', head: true });
-      if (r.error) throw r.error; return r.count;
-    }
-    var out = [box('الإحصائيات', el('p', { textContent: 'الحسابات: ' + await count('profiles') +
-      ' • المحلات: ' + shops.length + ' • البطاقات: ' + await count('cards') }))];
-    shops.forEach(function (s) {
-      out.push(box(s.name, el('p', { textContent: s.reward + ' — ' + (s.approved ? 'مفعّل' : 'غير مفعّل') }),
-        btn(s.approved ? 'إيقاف' : 'موافقة', async function () {
-          await ok(db.rpc('set_shop_approved', { p_shop: s.id, p_approved: !s.approved })); await render();
-        })));
-    });
-    return out;
-  }
-
-  async function render() {
-    stopScan();
-    if (recovering) return recoveryView();
-    if (!userId) return loginView();
-    var forUser = userId;
-    try {
-      var views = { wallet: wallet, merchant: merchant, control: control };
-      var out = await views[page]();
-      if (forUser !== userId) return; // signed out or switched while loading
-      app.replaceChildren.apply(app, out.concat(btn('تسجيل الخروج', async function () {
-        await ok(db.auth.signOut());
-      }, 'alt')));
-    } catch (e) { fail(e); }
-  }
-
-  var started = false;
-  db.auth.onAuthStateChange(function (event, session) {
-    var id = session ? session.user.id : null;
-    if (event === 'PASSWORD_RECOVERY') recovering = true;
-    else if (started && id === userId) return;
-    started = true; userId = id;
-    setTimeout(render, 0); // no Supabase calls inside this callback
-  });
+(function(){
+"use strict";
+var cfg=window.WAFI_CONFIG,page=document.body.dataset.page,root=document.getElementById("app"),notice=document.getElementById("notice");
+var db=window.supabase.createClient(cfg.url,cfg.key,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}}),session=null,merchant=null,card=null,admin=sessionStorage.getItem("wafi_admin_token")||"";
+function el(s){return document.querySelector(s)} function msg(t,bad){notice.textContent=t||"";notice.dataset.type=bad?"error":"success"}
+function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]})}
+function api(fn,data,token){return fetch(cfg.url+"/functions/v1/"+fn,{method:"POST",headers:{"Content-Type":"application/json","apikey":cfg.key,"Authorization":"Bearer "+(token||(session&&session.access_token)||"")},body:JSON.stringify(data)}).then(function(r){return r.json().then(function(d){if(!r.ok)throw Error(d.error||"REQUEST_FAILED");return d})})}
+function fail(e){var m={"VERIFY_EMAIL_FIRST":"أكّد بريدك الإلكتروني أولاً.","INVALID_SESSION":"الجلسة انتهت، عاود الدخول.","MERCHANT_SUSPENDED":"حساب التاجر موقوف.","QR_ALREADY_USED":"QR استُعمل قبل. حدّث المحفظة.","CARD_NOT_FOUND_OR_QR_EXPIRED":"البطاقة أو QR غير صالح.","ADMIN_ACCESS_REQUIRED":"الحساب موش مسؤول.","INVALID_CODE":"رمز المسؤول غير صحيح.","LOGIN_TEMPORARILY_LOCKED":"الدخول موقوف مؤقتاً."};msg(m[e.message]||("خطأ: "+e.message),true)}
+function shell(title,desc,body){root.innerHTML='<header><a href="/" class="brand"><b>W</b> WAFI</a><button id="logout" class="ghost">خروج</button></header><main><small class="eyebrow">WAFI · SMART LOYALTY</small><h1>'+title+'</h1><p class="desc">'+desc+'</p><div id="content">'+body+'</div><footer>WAFI · منظومة الولاء الرقمية</footer></main>';el("#logout").onclick=logout}
+function panel(title,body){return '<section class="panel"><h2>'+title+'</h2>'+body+'</section>'}
+function field(label,name,type,value,required){return '<label>'+label+'<input name="'+name+'" type="'+(type||"text")+'" value="'+esc(value||"")+'" '+(required===false?"":"required")+'></label>'}
+function auth(){shell("مرحبا بيك في WAFI","المحفظة الرقمية وبرنامج المكافآت.",panel("تسجيل الدخول",'<form id="login">'+field("البريد الإلكتروني","email","email")+field("كلمة السر","password","password")+'<button>دخول</button><button type="button" id="signup" class="secondary">إنشاء حساب</button></form><button id="google" class="google">متابعة باستخدام Google</button><button id="forgot" class="link">نسيت كلمة السر؟</button>'));
+el("#login").onsubmit=async function(e){e.preventDefault();var f=new FormData(e.target);try{var r=await db.auth.signInWithPassword({email:f.get("email"),password:f.get("password")});if(r.error)throw r.error}catch(x){fail(x)}};
+el("#signup").onclick=async function(){var f=new FormData(el("#login"));try{var r=await db.auth.signUp({email:f.get("email"),password:f.get("password"),options:{emailRedirectTo:location.origin}});if(r.error)throw r.error;msg("تفقد بريدك لتأكيد الحساب.")}catch(x){fail(x)}};
+el("#google").onclick=async function(){var r=await db.auth.signInWithOAuth({provider:"google",options:{redirectTo:location.origin}});if(r.error)fail(r.error)};
+el("#forgot").onclick=async function(){var email=el('[name="email"]').value;if(!email)return msg("اكتب بريدك أولاً",true);var r=await db.auth.resetPasswordForEmail(email,{redirectTo:location.origin});if(r.error)fail(r.error);else msg("بعثنالك رابط تغيير كلمة السر.")}}
+async function logout(){if(page==="control"&&admin){await api("wafi-control-api",{action:"logout"},admin).catch(function(){});sessionStorage.removeItem("wafi_admin_token");admin=""}await db.auth.signOut();session=null;render()}
+async function wallet(){var d=await api("wafi-api",{action:"wallet"}),items=[];(d.cards||[]).forEach(function(x){var c=x.customers||{};(c.cards||[]).forEach(function(y){items.push({card:y,merchant:c.merchants||{},account:y.loyalty_accounts||{}})})});
+var html=items.length?'<div class="grid">'+items.map(function(x,i){var threshold=Math.min(12,Math.max(2,x.merchant.reward_threshold||10)),dots="";for(var j=0;j<threshold;j++)dots+='<i class="'+(j<(x.account.stamps_count||0)?"on":"")+'">✦</i>';return '<article class="loyalty"><b>WAFI MEMBER</b><h2>'+esc(x.merchant.business_name)+'</h2><p>'+esc(x.merchant.reward_label)+'</p><div class="dots">'+dots+'</div><strong>'+x.account.stamps_count+' / '+x.merchant.reward_threshold+'</strong><div class="qr" id="qr'+i+'"></div><small>QR صالح 5 دقائق</small></article>'}).join("")+'</div>':'<p>ما عندكش بطاقات توّة. التاجر يربط البطاقة ببريدك الإلكتروني.</p>';
+shell("محفظتك الرقمية","بطاقات الولاء والمكافآت.",html+'<button id="refresh" class="secondary">تحديث QR والبطاقات</button>');items.forEach(function(x,i){if(x.card.qr_token)new QRCode(el("#qr"+i),{text:x.card.qr_token,width:160,height:160})});el("#refresh").onclick=function(){wallet().catch(fail)}}
+async function merchantView(){var d=await api("wafi-api",{action:"list_my_merchants"}),list=d.merchants||[];if(!list.length){shell("بوابة التاجر","إدارة برنامج الولاء.",panel("الحساب غير مربوط بمحل","تواصل مع إدارة WAFI لربط حسابك بمحل."));return}merchant=list.find(function(x){return merchant&&x.id===merchant.id})||list[0];
+var options='<label>المحل<select id="merchant-select">'+list.map(function(x){return '<option value="'+x.id+'" '+(x.id===merchant.id?"selected":"")+'>'+esc(x.business_name)+'</option>'}).join("")+'</select></label>';
+var form=panel("إعدادات البرنامج",'<form id="profile">'+field("اسم المحل","business_name","text",merchant.business_name)+field("المكافأة","reward_label","text",merchant.reward_label)+field("عدد الأختام","reward_threshold","number",merchant.reward_threshold)+field("وصف المحفظة","wallet_description","text",merchant.wallet_description)+field("رابط الشعار","wallet_logo_url","url",merchant.wallet_logo_url,false)+field("اللون","wallet_accent_color","text",merchant.wallet_accent_color)+'<label><input type="checkbox" name="wallet_public" '+(merchant.wallet_public?"checked":"")+'> إظهار المحفظة للحريف</label><button>حفظ</button></form>');
+shell("مساحة التاجر","خدمة الحرفاء وإدارة الأختام.",panel(esc(merchant.business_name),options+'<p>الحالة: '+esc(merchant.account_status)+' · البطاقات: '+merchant.cards_count+' · الحرفاء: '+merchant.customers_count+'</p>')+form+panel("مسح بطاقة الحريف",'<input id="token" placeholder="رمز البطاقة أو QR"><button id="scan" class="secondary">فتح الكاميرا</button><video id="video" playsinline hidden></video><div id="result"></div>'));
+el("#merchant-select").onchange=function(e){merchant=list.find(function(x){return x.id===e.target.value});merchantView().catch(fail)};
+el("#profile").onsubmit=async function(e){e.preventDefault();var f=new FormData(e.target);try{var r=await api("wafi-api",{action:"update_merchant_profile",merchant_id:merchant.id,business_name:f.get("business_name"),reward_label:f.get("reward_label"),reward_threshold:Number(f.get("reward_threshold")),wallet_description:f.get("wallet_description"),wallet_logo_url:f.get("wallet_logo_url"),wallet_accent_color:f.get("wallet_accent_color"),wallet_public:f.get("wallet_public")==="on"});merchant=Object.assign(merchant,r.merchant);msg("تم حفظ الإعدادات");merchantView().catch(fail)}catch(x){fail(x)}};
+el("#token").onkeydown=function(e){if(e.key==="Enter")lookup(e.target.value.trim()).catch(fail)};
+el("#scan").onclick=async function(){try{var stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:"environment"}}),v=el("#video"),c=document.createElement("canvas"),ctx=c.getContext("2d");v.srcObject=stream;v.hidden=false;await v.play();function tick(){if(!v.srcObject)return;if(v.videoWidth){c.width=v.videoWidth;c.height=v.videoHeight;ctx.drawImage(v,0,0);var q=window.jsQR&&jsQR(ctx.getImageData(0,0,c.width,c.height).data,c.width,c.height);if(q){stream.getTracks().forEach(function(t){t.stop()});v.srcObject=null;v.hidden=true;el("#token").value=q.data;lookup(q.data).catch(fail);return}}requestAnimationFrame(tick)}tick()}catch(x){fail(x)}}}
+async function lookup(token){var r=await api("wafi-api",{action:"lookup_card",merchant_id:merchant.id,token:token});card=r.card;var c=card.customers||{},a=card.loyalty_accounts||{};if(card.status==="unused"){el("#result").innerHTML=panel("تفعيل بطاقة",'<form id="enroll">'+field("اسم الحريف","full_name")+field("الهاتف","phone","tel")+field("البريد","email","email")+'<button>تفعيل البطاقة</button></form>');el("#enroll").onsubmit=async function(e){e.preventDefault();var f=new FormData(e.target);try{await api("wafi-api",{action:"enroll_card",merchant_id:merchant.id,token:el("#token").value,full_name:f.get("full_name"),phone:f.get("phone"),email:f.get("email")});msg("تم تفعيل البطاقة");await lookup(el("#token").value)}catch(x){fail(x)}}}else{showCard(c,a)}}
+function showCard(c,a){el("#result").innerHTML=panel("بطاقة الحريف",'<h3>'+esc(c.full_name)+'</h3><p>'+esc(c.phone)+'</p><p>الأختام: <b>'+a.stamps_count+'</b> · المكافأة: <b>'+(a.reward_available?"جاهزة":"غير جاهزة")+'</b></p><button id="stamp">إضافة ختم</button><button id="redeem" class="secondary" '+(a.reward_available?"":"disabled")+'>تسليم المكافأة</button>');el("#stamp").onclick=function(){cardAction("add_stamp")};el("#redeem").onclick=function(){cardAction("redeem_reward")}}
+async function cardAction(action){try{var r=await api("wafi-api",{action:action,merchant_id:merchant.id,card_id:card.id,idempotency_key:crypto.randomUUID()}),a=r.result||{};Object.assign(card.loyalty_accounts||{},a);msg(action==="add_stamp"?"تمت إضافة الختم":"تم تسجيل المكافأة");showCard(card.customers||{},card.loyalty_accounts||{})}catch(x){fail(x)}}
+function adminLogin(){shell("مركز تحكم WAFI","إدارة التجار والبطاقات.",panel("رمز المسؤول",'<form id="pin">'+field("رمز الدخول 12 رقماً","pin","password")+'<button>دخول</button></form>'));el("#pin").onsubmit=async function(e){e.preventDefault();try{var r=await api("wafi-control-api",{action:"login",pin:new FormData(e.target).get("pin")});admin=r.token;sessionStorage.setItem("wafi_admin_token",admin);control().catch(fail)}catch(x){fail(x)}}}
+async function control(){var r=await Promise.all([api("wafi-control-api",{action:"overview"},admin),api("wafi-control-api",{action:"list_merchants"},admin),api("wafi-control-api",{action:"list_batches"},admin)]),s=r[0],ms=r[1].merchants||[],bs=r[2].batches||[];
+var stats='<div class="stats">'+["merchants","cards","factory_cards","batches"].map(function(k){return '<div><small>'+k+'</small><b>'+s[k]+'</b></div>'}).join("")+'</div>';
+var list=panel("إدارة التجار",ms.map(function(m){return '<div class="adminrow"><b>'+esc(m.business_name)+'</b><select data-id="'+m.id+'"><option value="active" '+(m.account_status==="active"?"selected":"")+'>نشط</option><option value="suspended" '+(m.account_status==="suspended"?"selected":"")+'>موقوف</option><option value="closed" '+(m.account_status==="closed"?"selected":"")+'>مغلق</option></select></div>'}).join(""));
+var batches=panel("إصدار البطاقات",'<form id="batch">'+field("عدد البطاقات","quantity","number",25)+'<button>إنشاء دفعة</button></form>'+bs.map(function(b){return '<p>'+b.quantity+' بطاقة · '+esc(b.status)+' <button class="secondary small" data-batch="'+b.id+'">تفاصيل</button></p>'}).join("")+'<div id="batch-result"></div>');
+shell("لوحة المسؤول","إدارة WAFI من مكان واحد.",stats+list+batches);
+document.querySelectorAll("[data-id]").forEach(function(x){x.onchange=async function(){try{await api("wafi-control-api",{action:"set_merchant_status",merchant_id:x.dataset.id,status:x.value},admin);msg("تم تحديث حالة التاجر")}catch(e){fail(e)}}});
+el("#batch").onsubmit=async function(e){e.preventDefault();try{var r=await api("wafi-control-api",{action:"create_factory_batch",quantity:Number(new FormData(e.target).get("quantity"))},admin);el("#batch-result").innerHTML=panel("الرموز الجديدة",'<pre>'+r.cards.map(function(c){return c.serial_number+" "+c.short_code+" "+c.token}).join("\n")+'</pre>');msg("احفظ الرموز في مكان آمن")}catch(x){fail(x)}};
+document.querySelectorAll("[data-batch]").forEach(function(x){x.onclick=async function(){try{var r=await api("wafi-control-api",{action:"get_batch_cards",batch_id:x.dataset.batch},admin);el("#batch-result").innerHTML=panel("تفاصيل الدفعة",r.cards.map(function(c){return c.serial_number+" · "+esc(c.short_code)+" · "+esc(c.status)}).join("<br>"))}catch(e){fail(e)}}});
+}
+async function render(){if(page==="control"){if(!admin)return adminLogin();try{await control()}catch(e){if(["INVALID_SESSION","SESSION_EXPIRED","AUTH_REQUIRED"].includes(e.message)){admin="";sessionStorage.removeItem("wafi_admin_token");adminLogin()}else fail(e)}return}var r=await db.auth.getSession();session=r.data.session;if(!session)return auth();if(page==="merchant")return merchantView();return wallet()}
+db.auth.onAuthStateChange(function(_,s){session=s;setTimeout(function(){render().catch(fail)},0)});render().catch(fail);
 })();
