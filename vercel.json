@@ -2,5 +2,9 @@
   "framework": null,
   "buildCommand": "",
   "installCommand": "",
-  "outputDirectory": "web"
+  "outputDirectory": "web",
+  "redirects": [
+    { "source": "/", "has": [{ "type": "host", "value": "wafi-merchant-v2.vercel.app" }], "destination": "/merchant/", "permanent": false },
+    { "source": "/", "has": [{ "type": "host", "value": "wafi-control-center.vercel.app" }], "destination": "/control/", "permanent": false }
+  ]
 }
