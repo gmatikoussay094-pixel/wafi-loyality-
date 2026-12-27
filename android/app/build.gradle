@@ -1,0 +1,33 @@
+plugins { id "com.android.application" }
+
+android {
+    namespace "tn.wafi.app"
+    compileSdk 35
+    defaultConfig {
+        minSdk 24
+        targetSdk 34
+        versionCode 1
+        versionName "1.0"
+    }
+    flavorDimensions "app"
+    productFlavors {
+        control {
+            dimension "app"
+            applicationId "tn.wafi.control"
+            resValue "string", "app_name", "WAFI Control"
+            resValue "string", "start_url", "https://wafi-control-center.vercel.app"
+        }
+        merchant {
+            dimension "app"
+            applicationId "tn.wafi.merchant"
+            resValue "string", "app_name", "WAFI Merchant"
+            resValue "string", "start_url", "https://wafi-merchant-v2.vercel.app"
+        }
+        wallet {
+            dimension "app"
+            applicationId "tn.wafi.wallet"
+            resValue "string", "app_name", "WAFI Wallet"
+            resValue "string", "start_url", "https://wafi-wallet.vercel.app"
+        }
+    }
+}

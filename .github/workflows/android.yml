@@ -1,0 +1,27 @@
+name: Build WAFI apps
+on:
+  push:
+    branches: [main]
+    paths: ["android/**", ".github/workflows/android.yml"]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: "8.9" }
+      - run: gradle -p android assembleDebug
+      - name: Publish APKs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir dist
+          for f in control merchant wallet; do
+            cp android/app/build/outputs/apk/$f/debug/app-$f-debug.apk dist/wafi-$f.apk
+          done
+          gh release create "apps-${{ github.run_number }}" dist/*.apk --title "WAFI apps ${{ github.run_number }}" --notes "Android test builds"
