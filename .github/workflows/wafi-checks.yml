@@ -24,3 +24,5 @@ jobs:
           node --check google-auth/wafi-google-auth.js
       - name: Test Google OAuth helper
         run: node tests/google-auth.test.js google-auth/wafi-google-auth.js
+      - name: Test WAFI frontend contract
+        run: node tests/wafi-ui.test.js
