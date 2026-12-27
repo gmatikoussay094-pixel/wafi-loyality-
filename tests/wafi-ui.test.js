@@ -9,8 +9,8 @@ const control = read("web/control/index.html");
 assert.match(config, /zcboislgiahvgohgvkvm\.supabase\.co/);
 assert.match(config, /sb_publishable_/);
 assert.doesNotMatch(config, /service_role|secret|sb_secret_/i);
-assert.match(app, /functions\/wafi-api/);
-assert.match(app, /functions\/wafi-control-api/);
+assert.match(app, /api\("wafi-api"/);
+assert.match(app, /api\("wafi-control-api"/);
 for (const action of ["wallet","list_my_merchants","update_merchant_profile","lookup_card","enroll_card","add_stamp","redeem_reward","overview","list_merchants","set_merchant_status","create_factory_batch","list_batches","get_batch_cards"]) {
   assert.ok(app.includes(action), "Missing WAFI action: " + action);
 }
